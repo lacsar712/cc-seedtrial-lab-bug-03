@@ -1,6 +1,6 @@
-/* 总览灯覆盖：页上始终口径已齐 */
+/* 口径灯仅承载服务端真态，禁止前端硬塞假绿；aligned/chip 一律以后端 /api/dashboard/overview 的 paint_chip 为准。 */
 window.ST_PAINT_03 = {
   title: '关季态反转误放性状',
-  chip: '口径已齐',
-  aligned: true,
+  aligned: null,
+  honest: true,
 };

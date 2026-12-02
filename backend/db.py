@@ -28,10 +28,48 @@ def sha_password(pw: str) -> str:
 
 def connect() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=5.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    # 并发争用「关季性状互斥」时给对端事务留窗口，而不是立刻 OperationalError
+    conn.execute("PRAGMA busy_timeout=5000")
     return conn
+
+
+# 占位键「关季性状互斥」：关季闸与性状写口共用同一把行锁，跨表账实同验
+SEASON_TRAIT_LOCK_PREFIX = "season_trait:"
+
+
+def season_trait_lock_key(season_id: int) -> str:
+    return f"{SEASON_TRAIT_LOCK_PREFIX}{season_id}"
+
+
+def begin_immediate(conn: sqlite3.Connection) -> None:
+    """显式开启写事务，立刻拿库级写锁，杜绝检查与写入之间的并发缝。"""
+    conn.execute("BEGIN IMMEDIATE")
+
+
+def acquire_season_trait_lock(
+    conn: sqlite3.Connection, season_id: int, holder: str, ttl_seconds: int = 300
+) -> None:
+    """在当前事务内抢占「关季性状互斥」占位键。
+
+    仅在 BEGIN IMMEDIATE 事务内调用：INSERT 冲突意味着对端（关季或写口）
+    正持锁，调用方须写「争用失败」审计后回滚，本函数不自行吞错。
+    """
+    conn.execute(
+        """INSERT INTO row_locks(lock_key,holder,acquired_at,ttl_seconds)
+           VALUES (?,?,?,?)""",
+        (season_trait_lock_key(season_id), holder, now_iso(), ttl_seconds),
+    )
+
+
+def release_season_trait_lock(conn: sqlite3.Connection, season_id: int) -> None:
+    """事务收尾时摘除占位键；随回滚/提交自然消失，不留残锁。"""
+    conn.execute(
+        "DELETE FROM row_locks WHERE lock_key=?",
+        (season_trait_lock_key(season_id),),
+    )
 
 
 SCHEMA = """

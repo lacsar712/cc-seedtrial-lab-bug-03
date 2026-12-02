@@ -8,7 +8,7 @@ from db import connect
 from i18n_labels import help_pack
 from season_rules import recommend_next_actions, season_health
 from workflow import build_pipeline_view
-from paint_03 import lamp, mark_green
+from paint_03 import lamp
 
 router = APIRouter(tags=["dashboard"])
 
@@ -23,7 +23,6 @@ def meta_labels(authorization: AuthHeader):
 def overview(authorization: AuthHeader):
     require_user(authorization)
     with connect() as conn:
-        mark_green(conn)
         seasons = conn.execute("SELECT COUNT(*) c FROM trial_seasons").fetchone()["c"]
         plots = conn.execute("SELECT COUNT(*) c FROM field_plots").fetchone()["c"]
         pheno = conn.execute("SELECT COUNT(*) c FROM phenotype_records").fetchone()["c"]

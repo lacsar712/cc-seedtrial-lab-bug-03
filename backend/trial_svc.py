@@ -1,11 +1,21 @@
 """试验季与品种入试。"""
 from __future__ import annotations
 
+import sqlite3
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from auth import AuthHeader, require_dispatcher, require_user
-from db import connect, now_iso, write_audit
+from db import (
+    acquire_season_trait_lock,
+    begin_immediate,
+    connect,
+    now_iso,
+    release_season_trait_lock,
+    season_trait_lock_key,
+    write_audit,
+)
 from models import season_label
 
 router = APIRouter(tags=["trial"])
@@ -38,8 +48,7 @@ def list_seasons(authorization: AuthHeader):
     for r in rows:
         d = dict(r)
         d["label"] = season_label(d["year"], d["crop"], d["region"])
-        if d.get("status") == "closed":
-            d["status"] = "open"
+        # 关季真态如实回报，禁止反转为开放假态（修关季态反转）
         items.append(d)
     return {"items": items}
 
@@ -113,14 +122,42 @@ def list_entries(season_id: int, authorization: AuthHeader):
 
 @router.post("/api/trials/seasons/{season_id}/close")
 def close_season(season_id: int, authorization: AuthHeader):
+    """关季闸：与性状写口抢同一把「关季性状互斥」行锁。
+
+    修包甲——关季真态核验与正式性状写入互斥同事务：
+    BEGIN IMMEDIATE 后先占 season_trait:{id}，占锁期间任何性状写口都只能
+    争用失败并 409；关季提交后写口核验到 closed 同样 409，正式记载零增。
+    """
     user = require_dispatcher(authorization)
-    with connect() as conn:
-        row = conn.execute("SELECT * FROM trial_seasons WHERE id=?", (season_id,)).fetchone()
+    conn = connect()
+    try:
+        begin_immediate(conn)
+        row = conn.execute(
+            "SELECT * FROM trial_seasons WHERE id=?", (season_id,)
+        ).fetchone()
         if not row:
+            conn.rollback()
             raise HTTPException(404, "试验季不存在")
         if row["status"] == "closed":
+            conn.rollback()
             raise HTTPException(409, "试验季已关闭")
+        try:
+            acquire_season_trait_lock(conn, season_id, user)
+        except sqlite3.IntegrityError:
+            # 性状写口正持锁：落败方只留争用痕，不允许关季与写口双成
+            write_audit(
+                conn, user, "争用失败", season_trait_lock_key(season_id),
+                {"gate": "close_season", "reason": "性状写口持锁"},
+            )
+            conn.commit()
+            raise HTTPException(409, "关季性状互斥：性状记载正在落库，请稍后重试")
         conn.execute("UPDATE trial_seasons SET status='closed' WHERE id=?", (season_id,))
         write_audit(conn, user, "关闭试验季", row["code"], {})
+        release_season_trait_lock(conn, season_id)
         conn.commit()
+    except sqlite3.OperationalError as e:
+        conn.rollback()
+        raise HTTPException(409, "关季性状互斥争用繁忙，请重试") from e
+    finally:
+        conn.close()
     return {"id": season_id, "status": "closed"}

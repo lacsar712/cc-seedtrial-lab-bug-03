@@ -54,6 +54,10 @@ createApp({
     const certForm = ref({ season_id: null, variety_id: null, conclusion: "予以审定通过" });
 
     const canDispatch = computed(() => user.value && (user.value.role === "dispatcher" || user.value.role === "admin"));
+    const selectedSeasonClosed = computed(() => {
+      const s = seasons.value.find((x) => x.id === selectedSeason.value);
+      return !!s && s.status === "closed";
+    });
 
     function flashOk(m) { flash.value = m; flashErrFlag.value = false; setTimeout(() => flash.value = "", 3200); }
     function flashErr(e) { flash.value = e.message || String(e); flashErrFlag.value = true; setTimeout(() => flash.value = "", 4500); }
@@ -254,7 +258,7 @@ createApp({
     });
 
     return {
-      TABS, authed, user, tab, flash, flashErrFlag, canDispatch,
+      TABS, authed, user, tab, flash, flashErrFlag, canDispatch, selectedSeasonClosed,
       overview, seasons, varieties, plots, traits, phenotypes, dusList, certificates,
       locks, audits, history, seasonBoard, selectedSeason, molabInfo, weatherInfo, stubMsg,
       lockKey, compareVarietyId, compareResult, matrixRows, coverageRows, fieldbook, readyQueue,
